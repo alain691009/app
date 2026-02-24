@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gestionnaire de Chantier PRO</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    
+    <style>
+        :root { --primary: #2563eb; --secondary: #64748b; --success: #16a34a; --share: #0369a1; --bg: #f8fafc; }
+        body { font-family: -apple-system, system-ui, sans-serif; background: var(--bg); margin: 0; padding: 20px; color: #1e293b; }
+        .container { max-width: 500px; margin: 0 auto; background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
+        h1 { font-size: 1.25rem; margin-bottom: 20px; text-align: center; color: var(--primary); }
+        label { display: block; margin-bottom: 5px; font-weight: 600; font-size: 0.9rem; }
+        input, textarea, button { width: 100%; padding: 12px; margin-bottom: 15px; border: 1px solid #cbd5e1; border-radius: 8px; box-sizing: border-box; font-size: 1rem; }
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .btn-photo { background: var(--secondary); color: white; border: none; font-weight: bold; }
+        .btn-pv { background: #9333ea; color: white; border: none; font-weight: bold; }
+        .btn-finish { background: var(--success); color: white; border: none; font-weight: bold; margin-top: 10px; }
+        .btn-share { background: var(--share); color: white; border: none; font-weight: bold; }
+        .photo-list { font-size: 0.85rem; color: #64748b; margin-top: -10px; margin-bottom: 15px; }
+        .status { padding: 10px; border-radius: 5px; display: none; text-align: center; margin-bottom: 15px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Rapport de Terrain</h1>
+    <div id="statusBox" class="status"></div>
+
+    <label>Nom du Projet</label>
+    <input type="text" id="projName" placeholder="Ex: SFR Annemasse" required>
+
+    <div class="grid">
+        <div><label>Date</label><input type="date" id="projDate"></div>
+        <div><label>Heure Début</label><input type="time" id="startTime"></div>
+    </div>
+
+    <hr style="border: 0.5px solid #e2e8f0; margin: 10px 0 20px 0;">
+
+    <label>Photos du chantier</label>
+    <input type="file" id="photoInput" accept="image/*" capture="environment" style="display: none;">
+    <button class="btn-photo" onclick="document.getElementById('photoInput').click()">📸 PRENDRE UNE PHOTO</button>
+    <div id="photoList" class="photo-list">Aucune photo</div>
+
+    <label>Procès-Verbal (PV)</label>
+    <input type="file" id="pvInput" accept="image/*" capture="environment" style="display: none;">
+    <button class="btn-pv" onclick="document.getElementById('pvInput').click()">📄 SCANNER LE PV</button>
+    <div id="pvStatus" class="photo-list">PV non capturé</div>
+
+    <label>Commentaire</label>
+    <textarea id="comment" rows="3"></textarea>
+
+    <button class="btn-share" onclick="handleFinalize(true)">✉️ ENVOYER PAR MAIL / PARTAGER</button>
+    <button class="btn-finish" onclick="handleFinalize(false)">💾 TÉLÉCHARGER UNIQUEMENT</button>
+</div>
+
+<script>
+    // Initialisation
+    const now = new Date();
+    document.getElementById('projDate').valueAsDate = now;
+    document.getElementById('startTime').value = now.getHours().toString().padStart(2, '0') + ":" + now.getMinutes().toString().padStart(2, '0');
+
+    let capturedPhotos = [];
+    let pvFile = null;
+
+    // Capture Photos
+    document.getElementById('photoInput').addEventListener('change', function(e) {
+        if (e.target.files[0]) {
+            const name = prompt("Nom de la photo :", "Photo_" + (capturedPhotos.length + 1));
+            if (name) {
+                capturedPhotos.push({ file: e.target.files[0], name: name.replace(/\s+/g, '_') + ".jpg" });
+                document.getElementById('photoList').innerText = capturedPhotos.length + " photo(s) prête(s)";
+            }
+        }
+    });
+
+    // Capture PV
+    document.getElementById('pvInput').addEventListener('change', function(e) {
+        if (e.target.files[0]) {
+            pvFile = e.target.files[0];
+            document.getElementById('pvStatus').innerText = "✅ PV Prêt";
+        }
+    });
+
+    // Conversion Image -> PDF
+    async function imageToPdf(file) {
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF();
+        return new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const img = new Image();
+                img.onload = () => {
+                    const width = doc.internal.pageSize.getWidth();
+                    const height = (img.height * width) / img.width;
+                    doc.addImage(e.target.result, 'JPEG', 0, 0, width, height);
+                    resolve(doc.output('blob'));
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+        });
+    }
+
+    // Fonction principale de génération
+    async function handleFinalize(isShare) {
+        const projName = document.getElementById('projName').value || "Projet";
+        const dateClean = document.getElementById('projDate').value.replace(/-/g, "");
+        const folderName = `${projName.replace(/\s+/g, '_')}_${dateClean}`;
+        
+        const statusBox = document.getElementById('statusBox');
+        statusBox.style.display = "block";
+        statusBox.innerText = "Préparation du fichier...";
+        statusBox.style.background = "#dbeafe";
+
+        const zip = new JSZip();
+        const folder = zip.folder(folderName);
+
+        // Ajout photos
+        capturedPhotos.forEach(p => folder.file(p.name, p.file));
+
+        // Ajout PV
+        if (pvFile) {
+            const pdfBlob = await imageToPdf(pvFile);
+            folder.file("PV.pdf", pdfBlob);
+        }
+
+        // Fichier texte
+        const rapport = `Projet: ${projName}\nDate: ${document.getElementById('projDate').value}\nDébut: ${document.getElementById('startTime').value}\nFin: ${new Date().toLocaleTimeString()}\nCommentaire: ${document.getElementById('comment').value}`;
+        folder.file("Rapport.txt", rapport);
+
+        const zipBlob = await zip.generateAsync({type:"blob"});
+        const fileName = `${folderName}.zip`;
+
+        if (isShare && navigator.share) {
+            // Utilisation de l'API de partage native (Mobile)
+            const file = new File([zipBlob], fileName, { type: "application/zip" });
+            try {
+                await navigator.share({
+                    files: [file],
+                    title: 'Rapport Chantier',
+                    text: `Voici le dossier pour le projet ${projName}`
+                });
+                statusBox.innerText = "✅ Partage réussi !";
+            } catch (err) {
+                statusBox.innerText = "❌ Partage annulé ou non supporté.";
+            }
+        } else {
+            // Téléchargement classique
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(zipBlob);
+            link.download = fileName;
+            link.click();
+            statusBox.innerText = "✅ Fichier ZIP téléchargé !";
+        }
+    }
+</script>
+</body>
+</html>
